@@ -87,3 +87,7 @@ python compare_delivery.py h200.zip ascend.zip --out paired_diff.json
 以 2,411 词联合表为底，保留旧行和多读音顺序；304 次业务列举按大小写和空白规范化后为 293 个词面，复用已有 8 词，新加 285 个。结果为 **2,696 个词面、2,697 条发音**。影视标题内部中文逗号、“！”、“·”与原词面保留；目录标题和说明文字不入表。“下一首”和“下1首”等同音不同词面均保留，仍分别参与竞争。`assets/word_audit.json` 记录原表哈希、实际增量、复用、重复及读法。MFA 使用本项目中文训练前端（普通话 3.0.0，混排英文走美式 3.3.0）。数字 2 读“二”、2026 读“二零二六”、1.5 读“一点五”、TV 读字母，AgentOS 用 “agent oh ess” 作为当前业务读法；这是索引读法，不改展示词。口语“历史、我的、返回”和短命令加入后也可能增加负句提示；留一批含这些短词的负例给后续质量评测。
 
 ZIP 仍是 delivery/{durations,audio_manifest,stream_contexts}.json。stream_contexts 按模式 RAG_top5_stream / RAG_top7_stream → group@@language → sample_id → 步列表，候选字段 word/phoneme/score。空列表表示本步不提示。索引及重排仍在 CPU，不调用生产服务的强制中文逻辑。此包验证到 context learning 的输入；接生产服务的图捕获、动态 Prompt 与 rollback 是另一项集成。
+
+## 6. 接收方自行增删热词（可选升级）
+
+原固定表入口保持不变。已有本包的接收方可在原目录解压一次 ascend_hotupdate_v1.zip，按[句间热更新操作手册](live/README.md)使用本地 MFA 加词、按语种删词和常驻推理；之后改词无需返回工区。

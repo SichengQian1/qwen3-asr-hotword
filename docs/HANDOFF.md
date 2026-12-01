@@ -1,5 +1,23 @@
 # 工作交接记录
 
+## 0.257 2026-12-01 昇腾原 2696 包的本地热词更新扩展
+
+交付 `ascend_hotupdate_v1.zip`（解出 live/）并保留原始模型包。同事在本地维护中文/英文，带上普通话3.0.0、美式/英式3.3.0的固定FST、符号和LICENSE。与推理隔离的本地CPU MFA环境负责加词，不从H200获取新增词。删除无需MFA。只替换下一句的CPU索引和词面映射，正在处理的句子不换版本。原run_ascend.py仍做静态回归；新入口复用同一塔和头、每句独立写delivery及版本回执。
+
+分支 `codex/g2p-coverage-scan`；已有 ZIP 可直接交付。如需在原工区重建升级包（CPU）：
+
+```bash
+cd /host_home/star/q00933266/qwen3-asr-hotword
+git pull --ff-only origin codex/g2p-coverage-scan
+mkdir -p outputs
+OUT=$(mktemp -d "$PWD/outputs/ascend_live_XXXXXX")
+python -u -B scripts/build_ascend_hotupdate.py --output "$OUT/ascend_hotupdate_v1.zip"
+unzip -t "$OUT/ascend_hotupdate_v1.zip"
+sha256sum "$OUT/ascend_hotupdate_v1.zip"
+```
+
+只在本机缺少固定美式模型时需先恢复既有工区 MFA 资产。打包不覆盖已有 ZIP，无断点续跑；重试使用新的输出目录。交付后启动、增删和双终端验收见[接收方手册](../examples/zh_en_ascend/live/README.md)。持久化状态在原包 hotword_state/；进程重启沿用 CURRENT。单句输出不覆盖。需回传三份 .zip.run.json、verify_live.py 验证输出及失败时的首个 traceback；不需要回传模型。真实 910 端到端召回和下一句边界以实机结果为准。
+
 ## 0.256 2026-11-28 中英新增中文业务词与昇腾独立运行包
 
 从 0.254 的 480h、epoch 25、183 类 Head 和完整 2,411 词表出发。新增清单有 304 次列举、293 个不同词面，其中 8 词已在旧表，新增 285 词。打包入口先按训练前端生成发音，检查 2,696 词面和 2,697 条发音，再封装独立运行包。新旧表哈希、重复项、旧表命中和数字／混排读法见包内 `assets/word_audit.json`。原 H200 包入口和历史结果保留。
