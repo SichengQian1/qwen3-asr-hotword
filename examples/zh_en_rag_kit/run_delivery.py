@@ -9,6 +9,7 @@ import os
 import sys
 import tempfile
 import zipfile
+from collections.abc import Callable
 from pathlib import Path
 from typing import Any
 
@@ -113,14 +114,18 @@ def deliver(
     entries: tuple[HotwordEntry, ...],
     owners: dict[str, HotwordEntry],
     output: Path,
+    *,
+    retrieve_fn: Callable[..., Any] | None = None,
 ) -> None:
+    if retrieve_fn is None:
+        retrieve_fn = retrieve
     durations: dict[str, Any] = {}
     manifest: dict[str, Any] = {}
     ctx: dict[str, Any] = {m: {} for m in MODES}
     with stage_progress("CTC/RAG: same-step audio prefixes", total=len(samples), every=1) as tick:
         for i, s in enumerate(samples, 1):
             key, uid = s["key"], s["sample_id"]
-            result = retrieve(detector, vocab, entries, owners, s)
+            result = retrieve_fn(detector, vocab, entries, owners, s)
             for m, k in MODES.items():
                 ctx[m].setdefault(key, {})[uid] = [step[:k] for step in result["steps"]]
             durations.setdefault(key, {})[uid] = s["duration_seconds"]

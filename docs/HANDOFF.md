@@ -1,5 +1,19 @@
 # 工作交接记录
 
+## 0.258 2026-12-01 局部编辑距离的批量计算与配对时延
+
+本轮为可选实验后端。Anchor 与定位仍走原 CPU 路径。对每个候选发音和起点，一次递推得到所有窗口宽度的整数编辑距离，30 音素以上回到原评分函数。窗口选择保留原顺序和 Python 后验求和。CUDA 用单个 Triton 内核，MPS 用 Metal，昇腾提供 torch_npu 张量路径。默认 delivery 继续用 reference；新版静态包可显式选 batched 或 compare，见[使用说明](../examples/zh_en_ascend/README.md)。
+
+本地 Apple GPU／PyTorch 2.10.0：使用仓库真实 2,351 词表与 64 组合成 CTC logits，每组预热后交替测 4 次。Top5/Top7 均 64/64 完全相同（含分数），共 256 对计时。基线→实验版：P50 5.260→4.273 ms，P95 10.294→7.654 ms，平均进程 CPU 4.455→2.685 ms。初版未融合的小算子曾测得更慢。范围为已就绪 logits 到 CPU 可用的门控候选，不含 Encoder/Head/Decoder。此组没有人工真值；H200 真音频和昇腾时延请分别实测。
+
+工区分支 `codex/g2p-coverage-scan`。以下以已分配的 5 号物理 H200 为例，可换卡号。
+
+```bash
+cd /host_home/star/q00933266/qwen3-asr-hotword && git pull --ff-only origin codex/g2p-coverage-scan && python -u -B scripts/benchmark_zh_en_rag.py --gpu 5
+```
+
+默认固定种子，从中英智慧家庭 8 组各取 4 句，共 32 句。复用 2,696 词表及 epoch25 Head；若尚未生成表，先调用原 CPU 打包入口。每个 2 秒累计前缀与句尾共用同一份 logits；每种后端预热后交替测两次，统计门控 Top5/Top7、句尾标注目标命中数、P50、P95、平均进程 CPU 毫秒。新建 `outputs/paired_rag_latency_*/`；中断重跑同一命令会生成新目录。返回终端最后显示的 `report.json` 即可，用 `python -m json.tool /实际目录/report.json` 检查 `precision_equal`、`matching_prefixes`、`metrics` 和 `final_target_recall`。差异时也会写报告并返回码 2。
+
 ## 0.257 2026-12-01 昇腾原 2696 包的本地热词更新扩展
 
 交付 `ascend_hotupdate_v1.zip`（解出 live/）并保留原始模型包。同事在本地维护中文/英文，带上普通话3.0.0、美式/英式3.3.0的固定FST、符号和LICENSE。与推理隔离的本地CPU MFA环境负责加词，不从H200获取新增词。删除无需MFA。只替换下一句的CPU索引和词面映射，正在处理的句子不换版本。原run_ascend.py仍做静态回归；新入口复用同一塔和头、每句独立写delivery及版本回执。

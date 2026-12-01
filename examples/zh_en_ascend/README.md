@@ -91,3 +91,15 @@ ZIP 仍是 delivery/{durations,audio_manifest,stream_contexts}.json。stream_con
 ## 6. 接收方自行增删热词（可选升级）
 
 原固定表入口保持不变。已有本包的接收方可在原目录解压一次 ascend_hotupdate_v1.zip，按[句间热更新操作手册](live/README.md)使用本地 MFA 加词、按语种删词和常驻推理；之后改词无需返回工区。
+
+## 6. 在同一颗芯片比较两种 RAG 检索实现
+
+新版包支持在同一份 CTC 输出上配对比较。用前述 input.jsonl，在独立测试环境运行：
+
+```bash
+python -u run_ascend.py --backend npu --model /models/Qwen3-ASR-1.7B --manifest input.jsonl --rag-backend compare --output rag_latency.json
+```
+
+每个音频前缀只跑一次 Encoder 和 Head，两边复用其 logits。基线在 CPU 逐窗求距离，实验实现对至多 30 个音素的发音在设备上批量求整数距离，长发音走原精排。两边共用原 Anchor、同分顺序、后验、门控和词面合并。CUDA 使用 Triton 融合内核，昇腾使用 torch_npu 张量运算。报告给出每个前缀门控后的 Top5/Top7 完全相同次数以及 P50/P95、平均进程 CPU 毫秒。计时含设备同步和结果返回，排除音频准备、Encoder、Head 与一次性初始化。首个差异保存在报告中；对比返回码 2 表示发现差异。
+
+显式选用实验版生成正常 delivery 时，把参数改成 `--rag-backend batched --output delivery-batched.zip`。默认选项为 reference。该入口测试静态词表；已有 live 句界换表入口继续使用原检索。

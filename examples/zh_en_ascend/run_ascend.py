@@ -115,6 +115,9 @@ def main() -> None:
     p.add_argument("--backend", choices=["npu", "cuda"], default="npu")
     p.add_argument("--model", type=Path, required=True)
     p.add_argument("--dtype", choices=["bfloat16", "float16"], default="bfloat16")
+    p.add_argument(
+        "--rag-backend", choices=["reference", "batched", "compare"], default="reference"
+    )
     p.add_argument("--manifest", type=Path)
     p.add_argument("--output", type=Path, default=Path("delivery.zip"))
     p.add_argument("--check", action="store_true", help="CPU-only file identity check")
@@ -123,6 +126,8 @@ def main() -> None:
         os.environ[key] = "1"
     meta = json.loads((HERE / "manifest.json").read_text())
     receipt = a.output.with_suffix(a.output.suffix + ".run.json")
+    if not a.check and a.rag_backend == "compare" and a.output.suffix != ".json":
+        p.error("compare requires --output report.json")
     if not a.check and (not a.manifest or a.output.exists() or receipt.exists()):
         p.error("provide --manifest and fresh --output")
     with stage_progress("Verify kit, snapshot, all 2696 indexed surfaces"):
@@ -167,13 +172,54 @@ def main() -> None:
     samples = common.sample_rows(a.manifest)
     with stage_progress("Load eager Qwen audio tower only + FP32 CTC"):
         d = detector(a.model, vocab, entries, device, getattr(torch, a.dtype))
-    common.deliver(samples, d, vocab, entries, owners, a.output)
+    if a.rag_backend == "reference":
+        common.deliver(samples, d, vocab, entries, owners, a.output)
+    else:
+        from functools import partial
+
+        from qwen_hotword.hotwords.batch_edit import BatchEdit
+        from qwen_hotword.inference.paired_rag import benchmark, encode_prefix, rank
+        from qwen_hotword.inference.stream_context_contract import audio_prefixes
+
+        if a.rag_backend == "compare":
+
+            def inputs() -> Any:
+                for i, s in enumerate(samples, 1):
+                    d.language = {"zh": "Chinese", "en": "English"}[s["language"]]
+                    for prefix in audio_prefixes(s["audio_path"], s):
+                        logits, length = encode_prefix(d, prefix["waveform"])
+                        yield s["sample_id"], prefix["step"], logits, length, None
+                    print(f"Paired audio {i}/{len(samples)}", flush=True)
+
+            report = benchmark(d, entries, owners, len(vocab.tokens), inputs())
+            report.update(kit_sha256=sha(HERE / "manifest.json"), dtype=a.dtype, device_name=chip)
+            write_json(a.output, report)
+            print(json.dumps(report, ensure_ascii=False, indent=2))
+            if not report["precision_equal"]:
+                raise SystemExit(2)
+            return
+        engine = BatchEdit(entries, len(vocab.tokens), device)
+
+        def infer(det: Any, wave: Any, vocabulary: Any, *, saved_raw_rank_depth: int) -> Any:
+            logits, length = encode_prefix(det, wave)
+            return rank(det, logits, length, engine)
+
+        common.deliver(
+            samples,
+            d,
+            vocab,
+            entries,
+            owners,
+            a.output,
+            retrieve_fn=partial(common.retrieve, infer=infer),
+        )
     write_json(
         receipt,
         dict(
             delivery_sha256=sha(a.output),
             kit_sha256=sha(HERE / "manifest.json"),
             backend=a.backend,
+            rag_backend=a.rag_backend,
             device_name=chip,
             dtype=a.dtype,
             attention="eager",

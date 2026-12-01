@@ -1,0 +1,174 @@
+"""Benchmark boundary: ready CTC logits to deliverable same-step candidates."""
+
+from __future__ import annotations
+
+from time import perf_counter
+from typing import Any
+
+import torch
+
+from qwen_hotword.evaluation.zh_en_delivery import GATE
+from qwen_hotword.hotwords.batch_edit import BatchEdit
+from qwen_hotword.hotwords.scoring import (
+    _finish_profiled_matches,
+    decode_ctc_posterior,
+    profile_anchor_guided_decoded_hotwords,
+)
+from qwen_hotword.inference.external_keyword_topk_replay import _select
+from qwen_hotword.inference.reviewed_joint import collapse_variants
+from qwen_hotword.inference.stream_context_contract import candidates
+from qwen_hotword.modeling.audio_encoder import extract_padded_ln_post
+from qwen_hotword.training.ctc_overfit import build_audio_prompt
+
+
+def encode_prefix(d: Any, waveform: Any) -> tuple[Any, Any]:
+    model, processor = d.wrapper.model, d.wrapper.processor
+    batch = processor(
+        text=[build_audio_prompt(processor, d.language)],
+        audio=[waveform],
+        return_tensors="pt",
+        padding=True,
+    )
+    features = batch["input_features"].to(device=model.device, dtype=model.dtype)
+    mask = batch["feature_attention_mask"].to(device=model.device)
+    enc = extract_padded_ln_post(model.thinker.audio_tower, features, mask, no_grad=True)
+    lengths = enc.input_lengths.to(d.device)
+    with torch.inference_mode():
+        logits = d.head(
+            enc.hidden_states.to(device=d.device, dtype=torch.float32), input_lengths=lengths
+        )
+    return logits[0], d.head.output_lengths(lengths)[0]
+
+
+def rank(d: Any, logits: Any, steps: Any, batch: BatchEdit | None) -> dict[str, Any]:
+    n = int(steps.item())
+    decoded = decode_ctc_posterior(logits, input_length=n)
+    anchor_started = perf_counter()
+    shortlist = d.anchor_index.query(
+        tuple(t.token_id for t in decoded),
+        confidences=tuple(t.confidence for t in decoded),
+        maximum_candidates=d.anchor_shortlist_size,
+    )
+    entries = tuple(d.hotword_by_id[c.hotword_id] for c in shortlist.candidates)
+    hints = {c.hotword_id: c.best_offset for c in shortlist.candidates}
+    matching_started = perf_counter()
+    if batch is None:
+        scored = profile_anchor_guided_decoded_hotwords(
+            decoded,
+            effective_time_steps=n,
+            hotwords=entries,
+            start_hints=hints,
+            maximum_start_delta=d.anchor_start_radius,
+            config=d.scoring_config,
+        )
+    else:
+        matches = batch.matches(decoded, entries, hints, d.anchor_start_radius, d.scoring_config)
+        scored = _finish_profiled_matches(
+            decoded,
+            effective_time_steps=n,
+            matches=matches,
+            matching_seconds=0,
+            config=d.scoring_config,
+        )
+    finished = perf_counter()
+    return dict(
+        raw_ranked_matches=[m.to_dict() for m in scored.result.ranked_matches],
+        shortlist_candidates=len(entries),
+        timing=dict(
+            anchor_ms=1000 * (matching_started - anchor_started),
+            rerank_sort_gate_ms=1000 * (finished - matching_started),
+            pure_retrieval_seconds=finished - anchor_started,
+            model_retrieval_seconds=finished - anchor_started,
+        ),
+    )
+
+
+def deliverable(raw: dict[str, Any], entries: Any, owners: Any) -> list[dict[str, Any]]:
+    merged = collapse_variants(raw, entries, owners, GATE)
+    return candidates(_select(merged["raw_ranked_matches"], gate=GATE, top_k=7))
+
+
+def benchmark(
+    d: Any, entries: Any, owners: Any, classes: int, inputs: Any, *, repeats: int = 1
+) -> dict[str, Any]:
+    """Warm both paths, alternate order within a prefix, time single-request delivery."""
+    import math
+    import statistics
+    import time
+
+    accel = getattr(torch, str(d.device).split(":")[0], None)
+    sync = (
+        accel.synchronize if accel is not None and hasattr(accel, "synchronize") else lambda: None
+    )
+    batched = BatchEdit(entries, classes, d.device)
+    times: dict[str, list[tuple[float, float]]] = {"reference": [], "batched": []}
+    equal = {5: 0, 7: 0}
+    hits = {k: [0, 0] for k in equal}
+    target_pairs = 0
+    checked = 0
+    mismatches = []
+
+    stage_times: dict[str, list[dict[str, float]]] = {name: [] for name in times}
+
+    def run(which: str, logits: Any, length: Any) -> tuple[list[dict[str, Any]], dict[str, float]]:
+        raw = rank(d, logits, length, batched if which == "batched" else None)
+        return deliverable(raw, entries, owners), raw["timing"]
+
+    for uid, step, logits, length, final_targets in inputs:
+        for which in times:
+            run(which, logits, length)
+        sync()
+        target_pairs += len(final_targets or ())
+        for rep in range(repeats):
+            out = {}
+            for which in list(times) if (checked + rep) % 2 == 0 else list(reversed(times)):
+                sync()
+                t, c = time.perf_counter_ns(), time.process_time_ns()
+                out[which], timing = run(which, logits, length)
+                sync()
+                times[which].append(
+                    ((time.perf_counter_ns() - t) / 1e6, (time.process_time_ns() - c) / 1e6)
+                )
+                stage_times[which].append(timing)
+            if rep == 0:
+                for k in equal:
+                    equal[k] += out["reference"][:k] == out["batched"][:k]
+                    for j, which in enumerate(times):
+                        words = {" ".join(m["word"].casefold().split()) for m in out[which][:k]}
+                        hits[k][j] += len(words.intersection(final_targets or ()))
+            if out["reference"] != out["batched"]:
+                mismatches.append(dict(id=uid, step=step, repeat=rep, **out))
+        checked += 1
+    if not checked:
+        raise ValueError("no input prefixes")
+    metrics = {}
+    for which, pairs in times.items():
+        wall = sorted(t for t, _ in pairs)
+        metrics[which] = dict(
+            p50_ms=statistics.median(wall),
+            p95_ms=wall[math.ceil(0.95 * len(wall)) - 1],
+            mean_cpu_ms=statistics.mean(c for _, c in pairs),
+            mean_anchor_ms=statistics.mean(t["anchor_ms"] for t in stage_times[which]),
+            mean_rerank_sort_gate_ms=statistics.mean(
+                t["rerank_sort_gate_ms"] for t in stage_times[which]
+            ),
+        )
+    return dict(
+        prefixes=checked,
+        repeats=repeats,
+        matching_prefixes=equal,
+        device=str(d.device),
+        precision_equal=not mismatches,
+        metrics=metrics,
+        final_target_pairs=target_pairs,
+        final_target_hits_reference_batched=hits,
+        final_target_recall={
+            str(k): {"reference": pair[0] / target_pairs, "batched": pair[1] / target_pairs}
+            for k, pair in hits.items()
+        }
+        if target_pairs
+        else None,
+        p95_saved_ms=metrics["reference"]["p95_ms"] - metrics["batched"]["p95_ms"],
+        mismatch_count=len(mismatches),
+        first_mismatches=mismatches[:5],
+    )
