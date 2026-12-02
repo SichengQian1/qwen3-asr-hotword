@@ -1,5 +1,38 @@
 # 工作交接记录
 
+## 0.259 2026-12-02 阿语epoch29流式Top5／Top7下游交付
+
+新增`export_egy_stream_delivery.py`，复用原阿语流式运行的固定2078条音频、
+580目标句词对和2秒前缀缓存。缺失音频的前缀才补算，不加载Decoder、不重跑NER/G2P。
+原始无加噪、按时长8:1:1、r15 Encoder＋纯EGY ×3 epoch29、冻结词表保持一致。
+不要求原ASR任务completed；检索前缀完整、身份通过即可导出。
+
+分支`codex/g2p-coverage-scan`，已有容器内：
+
+```bash
+cd /host_home/star/q00933266/qwen3-asr-hotword
+conda activate qwen3-asr-hotword
+git pull --ff-only origin codex/g2p-coverage-scan &&
+python -u -B scripts/export_egy_stream_delivery.py --gpu 4
+```
+
+可选物理卡号；缓存齐全时不加载GPU模型。默认读取
+`outputs/egy_ep29_streaming_e2e_mem15/contract.json`；其他已有运行用`--source-run`指定。
+重复命令继续补缺，`--export-only`仅CPU导出并在缺缓存时报错。
+同源独占锁，拒绝与原任务同时运行；不修改原合同及ASR报告。
+
+将该目录`delivery.zip`交下游：仅stream_contexts.json、audio_manifest.json、durations.json，
+带Top5／Top7两模式、每2秒和句尾、same-step、门控真实候选，保留空列表。
+不给下游参考文本和目标答案；音频清单仍是工区路径，ZIP不包含音频。
+回传`delivery_report.json`，核对status=completed、sample_count=2078、best_epoch=29、
+schema_validation.status=pass及两模式各自580目标分母；其中last_context/ever_delivered
+分别为句尾／曾交付召回，不是ASR转写召回。`unzip -t`核对ZIP。
+交付文件禁止异内容覆盖，同内容可重复导出；完整格式见`docs/EGY_STREAMING_E2E.md`。
+
+本地覆盖Top5截断、空步、尾步、短音频、异常边界、非法候选、未激活目标保留分母、
+禁止参考答案泄露、确定性重复发布及异内容拒绝、缓存复用与不调用Decoder。
+同时通过原下游validator。相关测试、Ruff、Mypy和空白检查通过；未运行H200推理。
+
 ## 0.258 2026-12-01 局部编辑距离的批量计算与配对时延
 
 本轮为可选实验后端。Anchor 与定位仍走原 CPU 路径。对每个候选发音和起点，一次递推得到所有窗口宽度的整数编辑距离，30 音素以上回到原评分函数。窗口选择保留原顺序和 Python 后验求和。CUDA 用单个 Triton 内核，MPS 用 Metal，昇腾提供 torch_npu 张量路径。默认 delivery 继续用 reference；新版静态包可显式选 batched 或 compare，见[使用说明](../examples/zh_en_ascend/README.md)。

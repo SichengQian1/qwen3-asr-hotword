@@ -127,3 +127,66 @@ jq '{status,samples,completed_combinations,expected_combinations,unresolved_comb
 应看到 `status=completed`、2078条，三组 `target_pairs` 均为580。
 回传 `outputs/egy_ep29_streaming_e2e_mem15/return_summary.zip` 即可。
 本地无H200和工区模型，只能验证执行逻辑；实际端到端指标由工区运行产生。
+
+## 下游流式 Top5／Top7 delivery（2026-12-02）
+
+只交付RAG候选时，不必重跑三组Decoder转写。已有上述流式运行的
+`contract.json`和冻结语料后，在容器内执行：
+
+```bash
+cd /host_home/star/q00933266/qwen3-asr-hotword
+conda activate qwen3-asr-hotword
+git pull --ff-only origin codex/g2p-coverage-scan &&
+python -u -B scripts/export_egy_stream_delivery.py --gpu 4
+```
+
+`--gpu`可改物理卡号。默认源目录为`outputs/egy_ep29_streaming_e2e_mem15`。
+脚本核对原合同、epoch29 ×3 Head、r15权重、词表、音频与已保存前缀身份；
+复用已完成的检索，缺少的音频补跑全部因果前缀。全部缓存已存在时不加载模型、不占GPU。
+不调用Decoder、不重新提词、不重新标注，不依赖ASR的`report.json`是否completed。
+使用源运行的同一独占锁；不要与原流式评测同时启动。
+若使用另一个原运行目录，加`--source-run /绝对路径/运行目录`。
+该目录必须已有本轮流式合同；此入口不初始化全新的端到端实验。
+
+输出：
+
+```text
+outputs/egy_ep29_streaming_e2e_mem15/delivery.zip
+outputs/egy_ep29_streaming_e2e_mem15/delivery/stream_contexts.json
+outputs/egy_ep29_streaming_e2e_mem15/delivery/audio_manifest.json
+outputs/egy_ep29_streaming_e2e_mem15/delivery/durations.json
+outputs/egy_ep29_streaming_e2e_mem15/delivery_report.json
+```
+
+**给下游`delivery.zip`，回传小文件`delivery_report.json`。** ZIP仅包含上述三个delivery JSON，
+不包含模型、音频、参考文本、目标词答案或Decoder转写。音频清单指向原工区绝对路径，
+接收方需要能读取相同挂载或自行做路径映射。
+
+契约沿用现有流式接口：
+
+- `stream_contexts.json`顶层为`RAG_top5_stream`和`RAG_top7_stream`。
+- 下层key分别为`egy_open_source@@ar`、`egy_gaoshan_train@@ar`、`egy_coarse_train@@ar`；
+  utterance ID保留原`selected_audio.json`中的完整`id`，不是WAV basename。
+- 每条音频依次对应2秒、4秒……以及句尾；每步为`{word, phoneme, score}`列表。
+  空候选保留`[]`，不沿用前一步结果。Top5为同一步门控Top7的前5项，不额外重排。
+- `same-step`：当前前缀的候选用于当前步，不能提前用于之前的音频。
+  当前缓存由累计前缀推理得到，包含句尾，不是整段候选复制到每步。
+- `phoneme`为冻结热词表中同一条目的IPA单位串；候选ID与词面必须匹配有效词条。
+- `durations.json`为`{key: {utterance_id: 秒数}}`；数组长度为`ceil(duration/2)`。
+  不提供热词实际发生时间戳。
+
+小报告分别统计`last_context`（句尾列表）和`ever_delivered`（所有步曾交付的词去重），
+包括Top5／Top7目标召回、分来源结果。保留2078条、580个目标句词对与未激活目标，
+不因发音失败或无候选缩小分母。它是纯检索指标，不是最终ASR关键词召回率。
+样本仍为原始音频、按时长8:1:1冻结选择，不改变原来的语料条件化提词口径。
+
+中断后重复同一命令；保留完成的前缀，交付文件只允许同内容重复发布，拒绝覆盖不同内容。
+原ASR`report.json`不改写。明确只导出、不补GPU推理时加`--export-only`，缺前缀将报错。
+
+完成后可核验：
+
+```bash
+R=outputs/egy_ep29_streaming_e2e_mem15
+unzip -t "$R/delivery.zip"
+jq '{status,sample_count,prefix_count,best_epoch,all,schema_validation,delivery_zip}' "$R/delivery_report.json"
+```
