@@ -27,6 +27,9 @@ def main() -> None:
     p.add_argument("--gpu", type=int, help="allocated physical H200")
     p.add_argument("--table", type=Path)
     p.add_argument(
+        "--compare-shortlists", action="store_true", help="compare batched Anchor Top64 and Top32"
+    )
+    p.add_argument(
         "--fixture", choices=["cpu", "mps"], help="local synthetic logits, 2351 real surfaces"
     )
     p.add_argument("--per-group", type=int, default=4)
@@ -71,6 +74,8 @@ def main() -> None:
         table = max(tables, key=lambda t: t.stat().st_mtime_ns)
     entries, owners = registry(table, v)
     if not a.fixture:
+        if a.compare_shortlists:
+            pin(table, "6cea94564cccea4c5f512e1d729e4d3a5a3e5241ebf33743fdf9db3604c1ff05")
         pin(table, read(table.parent / "word_audit.json")["table_sha256"])
         if (len(entries), len({e.surface for e in entries})) != (2697, 2696):
             raise ValueError("expected sealed bilingual 2696 table")
@@ -134,6 +139,8 @@ def main() -> None:
                 targets[r["id"]] = {" ".join(w.casefold().split()) for w in r["keywords"]}
         manifest = out / "samples.jsonl"
         manifest.write_text("".join(json.dumps(r, ensure_ascii=False) + "\n" for r in records))
+        if a.compare_shortlists and a.per_group == 4:
+            pin(manifest, "18e6a1071f48ff622cf0749db087b8b21ae45d37e48a2e561ac2750d887a202a")
         samples = sample_rows(manifest)
         print(f"Load frozen Qwen and epoch25 Head; {len(samples)} paired recordings", flush=True)
         d = _load_detector(
@@ -165,13 +172,39 @@ def main() -> None:
             samples=len(samples),
             manifest_sha256=sha(manifest),
         )
-    report = benchmark(d, entries, owners, len(v.tokens), inputs, repeats=a.repeats)
+    report = benchmark(
+        d,
+        entries,
+        owners,
+        len(v.tokens),
+        inputs,
+        repeats=a.repeats,
+        compare_shortlists=a.compare_shortlists,
+    )
     report.update(**identity, table_sha256=sha(table), torch_version=str(torch.__version__))
     dest = out / "report.json"
     dest.write_text(json.dumps(report, ensure_ascii=False, indent=2))
-    print(json.dumps(report, ensure_ascii=False, indent=2), flush=True)
+    print(
+        json.dumps(
+            {
+                k: v
+                for k, v in report.items()
+                if not a.compare_shortlists or k not in ("differences", "first_mismatches")
+            },
+            ensure_ascii=False,
+            indent=2,
+        ),
+        flush=True,
+    )
+    for row in report.get("differences", []):
+        for cut in row["truncated_top7"]:
+            print(
+                f"{row['id']} 第{row['step'] + 1}步：{cut['word']}，"
+                f"原初筛第{cut['anchor_rank']}，原交付第{cut['final_rank']}",
+                flush=True,
+            )
     print("结果文件", dest, flush=True)
-    if not report["precision_equal"]:
+    if not a.compare_shortlists and not report["precision_equal"]:
         raise SystemExit(2)
 
 

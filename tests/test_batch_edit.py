@@ -94,3 +94,50 @@ def test_paired_report_counts_positive_negative_and_prefix_results() -> None:
     assert out["precision_equal"] and out["matching_prefixes"] == {5: 2, 7: 2}
     assert out["final_target_pairs"] == 1
     assert out["final_target_hits_reference_batched"] == {5: [1, 1], 7: [1, 1]}
+
+
+def test_shortlist_cut_records_lost_top7_target_and_original_anchor_rank() -> None:
+    from types import SimpleNamespace
+
+    from qwen_hotword.inference.paired_rag import benchmark
+
+    # Six exact matches survive both caps. The seventh is ranked 33rd by this index.
+    words = tuple(entry(i, (2, 3) if i <= 6 or i == 33 else (4, 4)) for i in range(1, 34))
+    owners = {e.hotword_id: e for e in words}
+    limits = []
+
+    def query(ids, *, confidences, maximum_candidates):
+        limits.append(maximum_candidates)
+        return SimpleNamespace(
+            candidates=[
+                SimpleNamespace(hotword_id=e.hotword_id, best_offset=0)
+                for e in words[:maximum_candidates]
+            ]
+        )
+
+    d = SimpleNamespace(
+        device="cpu",
+        anchor_index=SimpleNamespace(query=query),
+        hotword_by_id=owners,
+        anchor_shortlist_size=64,
+        anchor_start_radius=2,
+        scoring_config=HotwordScoringConfig(minimum_phonemes=1),
+    )
+    logits = torch.zeros((3, 5))
+    logits[torch.arange(3), [2, 0, 3]] = 8
+    report = benchmark(
+        d,
+        words,
+        owners,
+        5,
+        [("test33", 0, logits, torch.tensor(3), {"33"})],
+        repeats=2,
+        compare_shortlists=True,
+    )
+    assert set(limits) == {32, 64} and d.anchor_shortlist_size == 64
+    assert report["final_target_hits"][7] == {"top64": 1, "top32": 0}
+    assert report["changed_prefixes"][7] == 1
+    (diff,) = report["differences"]
+    (lost,) = diff["truncated_top7"]
+    assert (lost["word"], lost["anchor_rank"]) == ("33", 33)
+    assert set(report["metrics"]) == {"top64", "top32"}

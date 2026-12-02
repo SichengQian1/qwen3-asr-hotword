@@ -1,5 +1,19 @@
 # 工作交接记录
 
+## 0.260 2026-12-02 中英 2,696 词的 Anchor 候选上限对照
+
+两组都使用新版批量编辑距离及同一门控。每个前缀只生成一次 logits，分别独立查 Anchor 并截取最多 64 或 32 个发音候选。上轮 H200 的报告只保存指标，新命令重新生成同一批音频的 logits，两组在本次运行中共享它。默认校验上轮 32 句清单、联合词表和 Head 哈希。沿用每组预热、交替各测两次的计时口径。线上默认仍为 64。
+
+工区分支 `codex/g2p-coverage-scan`，沿用上一次的物理卡 3：
+
+```bash
+cd /host_home/star/q00933266/qwen3-asr-hotword && git pull --ff-only origin codex/g2p-coverage-scan && python -u -B scripts/benchmark_zh_en_rag.py --gpu 3 --compare-shortlists
+```
+
+每次生成独立的 `outputs/paired_rag_latency_*/`；中断后重复命令重新测。最后打印报告绝对路径。返回 `report.json`，可用 `python -m json.tool /实际路径/report.json` 查看。先看 `changed_prefixes`（词、读音、顺序或分数改变，每步只计一次）、`final_target_recall`（句尾标注目标）、`p95_saved_ms`（Top64 减 Top32）。`differences` 含变化前缀的两组输出、截掉的发音与原初筛名次；`truncated_top7` 对应原交付里的词及读音。在此模式下，发现差异仍会正常写完报告。
+
+本地 Apple GPU 用 2,351 词表、64 组合成输入预检，Top5 改变 1 步、Top7 改变 2 步，P95 从 7.474 到 6.308 ms。“国青”原初筛第 45、精排第 3，“Al Hamasa 401”原初筛第 33、精排第 7。此结果仅描述本机候选变化，不含真实音频目标召回。上轮 H200 的 8.746 ms 属于另一轮 Top64 计时，本次需用同次运行的 Top64 对照。
+
 ## 0.259 2026-12-02 阿语epoch29流式Top5／Top7下游交付
 
 新增`export_egy_stream_delivery.py`，复用原阿语流式运行的固定2078条音频、
