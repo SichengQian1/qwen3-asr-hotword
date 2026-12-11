@@ -1,0 +1,55 @@
+<!doctype html>
+<html lang="zh-CN"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>听辨台 · 多人语音转写</title>
+<style>
+*{box-sizing:border-box}body{margin:0;background:#f4f5f1;color:#142f30;font:16px/1.65 system-ui,sans-serif}main{max-width:1120px;margin:auto;padding:36px 5vw 56px}
+header{display:flex;align-items:center;justify-content:space-between;border-bottom:1px solid #b7c7c2;padding-bottom:14px}
+.brand{font-weight:750;letter-spacing:.12em}.pill{font-size:13px;color:#375957;border:1px solid #afc2bb;border-radius:20px;padding:2px 13px}
+h1{font-size:clamp(30px,5vw,50px);letter-spacing:-.04em;margin:24px 0 0}p{margin:4px 0 20px;color:#4b615f}
+.controls,.panel{background:#fff;border:1px solid #cdd8d2;border-radius:12px;padding:20px}.controls{display:grid;grid-template-columns:2fr 1fr;gap:16px}
+label{font-size:14px;font-weight:650}select{display:block;width:100%;padding:10px;border:1px solid #a2b6af;border-radius:6px;background:white;font:inherit;margin-top:6px;min-width:0}
+.audio{grid-column:1/-1;border-top:1px solid #e1e8e4;padding-top:13px}audio{width:100%;height:42px;margin-top:8px}
+.grid{display:grid;grid-template-columns:1fr 1fr;gap:14px;margin:16px 0}.panel{min-height:200px}.result{border-top:4px solid #167467}.eyebrow{color:#397a70;font-size:12px;letter-spacing:.12em;font-weight:750}h2{font-size:21px;margin:2px 0 12px}.copy{white-space:pre-wrap;overflow-wrap:anywhere;line-height:1.85}
+aside{font-size:14px;color:#52665f}button{border-radius:6px;padding:7px 14px;font:inherit;color:#fff;border:none;background:#165f54;cursor:pointer}button:disabled{background:#829590;cursor:default}footer{display:flex;gap:14px;align-items:center}#status{font-size:14px} @media(max-width:650px){.grid,.controls{grid-template-columns:1fr}.panel{min-height:140px}main{padding:18px}}
+</style><main>
+<header><span class="brand">听辨台 / 多人语音</span><span class="pill" id="count">正在连接</span></header>
+<h1>同一段混音，模型听到了谁？</h1><p>选择录音和模型，按播放键听多人对话，同时查看模型实际转写。</p>
+<section class="controls"><label>测试音频<select id="sample" disabled></select></label>
+<label>识别模型<select id="model" disabled></select></label><div class="audio"><aside id="meta"></aside><audio id="player" controls preload="metadata"></audio></div></section>
+<div class="grid"><section class="panel"><span class="eyebrow">REFERENCE</span><h2>指定机主的原文</h2><div class="copy" id="ref">等待读取样本。</div></section>
+<section class="panel result"><span class="eyebrow">MODEL OUTPUT</span><h2>模型识别内容</h2><div class="copy" id="out" aria-live="polite">播放后显示。</div></section></div>
+<footer><button id="run" disabled>单独识别</button><span id="status" role="status"></span></footer>
+<aside style="margin-top:20px">当前基线只听整段混音。左侧只含指定机主说的话，不会发给模型。</aside></main>
+<script>
+'use strict';
+const $=id=>document.getElementById(id);
+const audio=$('player'), sample=$('sample'), model=$('model'), run=$('run');
+let samples=[],rev=0,done=false,busy=false;
+function changed(reload){
+  ++rev;done=busy=false;run.disabled=false;run.textContent='单独识别';$('out').textContent='播放后显示。';$('status').textContent='';
+  const s=samples[Number(sample.value)];
+  if(reload){audio.pause();audio.src='/audio/'+sample.value;audio.load()}
+  $('ref').textContent=s.reference;$('meta').textContent=[s.scene,s.device,'目标说话人 '+s.speaker].filter(Boolean).join('　·　');
+}
+async function recognize(force=false){
+  if(!samples.length||busy||(done&&!force))return;
+  const requestRev=rev;busy=true;done=false;run.disabled=true;
+  $('status').textContent='模型正在识别整段混音…';$('out').textContent='等待模型返回…';
+  try{
+    const r=await fetch('/api/transcribe',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({sample:Number(sample.value),model:model.value})});
+    const j=await r.json();if(!r.ok)throw Error(j.error||'模型请求失败');
+    if(rev!==requestRev)return;
+    $('out').textContent=j.text||'（模型返回空转写）';$('status').textContent='识别完成';done=true;
+  }catch(e){if(rev===requestRev){$('out').textContent='未得到转写。';$('status').textContent=e.message}}
+  finally{if(rev===requestRev){busy=false;run.disabled=false;run.textContent=done?'重新识别':'重试识别'}}
+}
+audio.onplay=()=>recognize();run.onclick=()=>recognize(true);
+sample.onchange=()=>changed(true);model.onchange=()=>{changed(false);if(!audio.paused)recognize()};
+(async()=>{try{
+  const r=await fetch('/api/catalog');if(!r.ok)throw Error('样本清单读取失败');
+  const j=await r.json();samples=j.samples;
+  samples.forEach((s,i)=>sample.add(new Option(String(i+1).padStart(3,'0')+' · '+s.id,i)));
+  j.models.forEach(m=>model.add(new Option(m.label,m.id)));sample.disabled=model.disabled=false;
+  $('count').textContent=samples.length+' 条混音';changed(true);
+}catch(e){$('status').textContent=e.message;$('count').textContent='未连接'}})();
+</script></html>

@@ -1,5 +1,9 @@
 # 工作交接记录
 
+## 2026-12-11 REAL-T 291 条多人混音的独立模型 API 与听辨台
+
+分支 `codex/g2p-coverage-scan`；工区仓库中执行 `git pull --ff-only origin codex/g2p-coverage-scan`。容器两个终端分别运行 `python -u -B scripts/multispeaker_demo.py model --gpu 5`（示例卡号）和 `python -u -B scripts/multispeaker_demo.py ui`。沿用同级 `multi_speaker/realt_zh291/manifest.jsonl`，不改数据和旧结果。仅混音发给模型；原文只供对照。检查 `curl -fsS http://127.0.0.1:8011/health` 和网页 291 条录音。外部访问、Docker 转发和模型登记见[运行说明](MULTISPEAKER_LISTENING_UI.md)。只写 `outputs/multispeaker_demo/` 证书，无需 resume；故障返回错误和样本编号。本地测试不能替代 H200 真机验证。
+
 ## 0.260 2026-12-02 中英 2,696 词的 Anchor 候选上限对照
 
 两组都使用新版批量编辑距离及同一门控。每个前缀只生成一次 logits，分别独立查 Anchor 并截取最多 64 或 32 个发音候选。上轮 H200 的报告只保存指标，新命令重新生成同一批音频的 logits，两组在本次运行中共享它。默认校验上轮 32 句清单、联合词表和 Head 哈希。沿用每组预热、交替各测两次的计时口径。线上默认仍为 64。
