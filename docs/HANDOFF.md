@@ -1,5 +1,22 @@
 # 工作交接记录
 
+## 2026-12-16 中英 MFA 热词性能与批量建库（上限 4,000 词）
+
+分支 `codex/g2p-coverage-scan`，在工区原项目环境、CPU 空闲时执行
+
+```bash
+cd /host_home/star/q00933266/qwen3-asr-hotword && git pull --ff-only origin codex/g2p-coverage-scan && python -u -B scripts/benchmark_zh_en_mfa.py
+```
+
+脚本调用已有 `aligner` 环境的 MFA 3.4.0 或 3.4.3，校验固定的普通话 3.0.0、美式与英式 3.3.0 模型和 183 类音素表。中文前端优先复用已校验的训练包，缺失时在独立输出目录准备。全程 CPU，独立临时词表，生产服务和真实词库均不参与。可用 `--max-workers 8` 按获配的 CPU 数下调，默认取容器 CPU、可用内存及 64 的共同上限。每次创建新的 `outputs/zh_en_mfa_cpu_*/`，中断后重复命令整轮重测，阶段数据保存在该次 report.json。
+
+- 从 2,351 词底表和两批新增清单还原 2,696 个业务词面，再从原训练的英文拼写补足 4,000，缺额用已校验的美式词典词面补齐。terms.jsonl 记录词面、压测读法、口音、来源和分组。数字逐位或按指定口语读法展开，英文按压测规则规范化。每个业务热词计一次，词内重复单元去重，跨请求重算。失败仍计入分母，成功仅表示生成有效音素 ID。
+- 命令行冷转换包含进程启动、前端、模型校验、文件和原版 Top1 转换，单独计时同词常驻请求、单写入者发布及立即重建索引。优先使用已封包的 2,696 词副本，缺失时用 2,351 词底表，实际大小见 cold.csv。等待下一句话、网络和 ASR 延迟均在测量范围外。
+- 中文短中长、美式、英式、英文短语、中英混合各取最多 50 个词单进程测量，每类前 5 个与原版核对。先按进程数等量并发试跑各 5 秒，选实测吞吐最高的一档。以此常驻池从空表分别导入 1、10、100、500、1,000 和 4,000 词，分别统计转换、写表、索引和总耗时。并发阶段的输出与本次全量批处理逐词比对。
+- 固定进程池后，1、2、4、8、16、32、64、128 路闭环请求各提交 60 秒，等待在途请求完成。吞吐为成功词数除以含收尾的总秒数。P95 含排队和 IPC，纯 G2P 列只计官方重写函数。CPU 核为主进程和工作进程累计 CPU 时间除以墙钟时间，RSS 采样可能重复计共享页。默认参考线为 P95 ≤ 100 ms、成功率 ≥ 99.9% 和输出差异为零，可用 `--p95-ms` 和 `--success` 调整。只报告实测达标的最高档，不能外推线上服务并发上限。
+
+将末行的 `return_bundle.zip` 回传，用 `python -m zipfile -t /实际路径/return_bundle.zip` 验证。解压后打开 `summary.html`，另有五张 CSV 和 report.json，核对 status、plan.sources、chosen_workers、capacity、mismatches 及批量失败清单。本地 `--quick` 仅覆盖 14 词、最多两个进程和 1/2/4 路短测，供流程验证。
+
 ## 2026-12-11 REAL-T 291 条多人混音的独立模型 API 与听辨台
 
 分支 `codex/g2p-coverage-scan`；工区仓库中执行 `git pull --ff-only origin codex/g2p-coverage-scan`。容器两个终端分别运行 `python -u -B scripts/multispeaker_demo.py model --gpu 5`（示例卡号）和 `python -u -B scripts/multispeaker_demo.py ui`。沿用同级 `multi_speaker/realt_zh291/manifest.jsonl`，不改数据和旧结果。仅混音发给模型；原文只供对照。检查 `curl -fsS http://127.0.0.1:8011/health` 和网页 291 条录音。外部访问、Docker 转发和模型登记见[运行说明](MULTISPEAKER_LISTENING_UI.md)。只写 `outputs/multispeaker_demo/` 证书，无需 resume；故障返回错误和样本编号。本地测试不能替代 H200 真机验证。
