@@ -1,0 +1,8 @@
+{
+  "datasets": {
+    "homophones": "/data_91/z00841352/27A/data/ar_EGY/homophones",
+    "keywords": "/data_91/z00841352/27A/data/ar_EGY/keywords"
+  },
+  "stream_config": "configs/egy_streaming_e2e.workzone.json",
+  "output": "outputs/egy_ep29_external_v1"
+}

@@ -1,5 +1,44 @@
 # 工作交接记录
 
+## 2026-12-26 埃及阿语同音词与关键词两套外部测试
+
+分支 `codex/g2p-coverage-scan`。在 H200 容器内执行，`--gpu` 选择物理卡号。
+
+```bash
+cd /host_home/star/q00933266/qwen3-asr-hotword
+conda activate qwen3-asr-hotword
+git pull --ff-only origin codex/g2p-coverage-scan &&
+python -u -B scripts/evaluate_egy_external.py --gpu 4
+```
+
+配置在 `configs/egy_external_retrieval.workzone.json`。递归读取
+`/data_91/z00841352/27A/data/ar_EGY/` 下的 `homophones` 和 `keywords`。
+同目录同名 WAV/TXT 优先，分目录的剩余文件仅按唯一同名配对。按两个目录分别评测
+全部有效音频，保留原始音频条件。沿用 `outputs/en_ar_r15_5100_ctc_v1/plan.json`
+记录的 r15-5100 Encoder、`outputs/en_egy_480_up3_standalone_v1/head/ctc_head_best.pt`
+（×3 第 29 轮）、167 类英阿音素表及 `outputs/egy_ep29_corpus_hotwords_v1/table.json`
+的冻结词表。直接复用已标发音，无需重新提词、打标或运行 ASR Decoder。
+
+TXT 仅供计分，沿用阿语词面匹配、长短语优先且不重叠、同一音频同一词计一次的规则。
+词表内发音未启用的目标仍计入分母。异形同音词不可互抵。每两秒按累计音频检索，
+含末尾不足两秒的片段。`by_source` 分别报告 Top5/Top7 末次整段召回率
+（`last_context`）和任一步曾召回率（`ever_delivered`）。无目标样本单列
+`no_target` 出候选率。整组无目标时召回率记为 null，终端显示 N/A。
+
+默认输出 `outputs/egy_ep29_external_v1`。中断后重跑原命令，可换卡，自动复用已校验的
+完整音频检索结果。更换数据、模型或检索代码时指定新的空目录 `--output-dir`。
+逐条命中、漏召回见 `details.json`。出现 `needs_review` 时检查 `input_audit.json`
+里的配对及读取问题和 `unmatched.json` 中无词表目标的文本。下游只需 `delivery.zip`，
+含每个时间点的两种候选、音频清单和时长。核验并回传小文件 `report.json` 即可。
+
+```bash
+R=outputs/egy_ep29_external_v1
+jq '{status,coverage,by_source,no_target}' "$R/report.json"
+python -m zipfile -t "$R/delivery.zip"
+```
+
+本地使用合成 WAV 和模拟检索输出核对计分与恢复。实际召回率以工区报告为准。
+
 ## 2026-12-16 中英 MFA 热词性能与批量建库（上限 4,000 词）
 
 分支 `codex/g2p-coverage-scan`，在工区原项目环境、CPU 空闲时执行

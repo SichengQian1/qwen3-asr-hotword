@@ -35,6 +35,8 @@ def build_delivery(
     rows: list[dict[str, Any]],
     table: list[dict[str, Any]],
     get_prefixes: Callable[[dict[str, Any]], list[dict[str, Any]]],
+    *,
+    groups: tuple[str, ...] = tuple(RATIOS),
 ) -> tuple[dict[str, Any], dict[str, Any]]:
     contexts: dict[str, Any] = {m: {} for m in MODES}
     durations: dict[str, Any] = {}
@@ -45,10 +47,12 @@ def build_delivery(
     seen: set[str] = set()
     scores: list[dict[str, Any]] = []
     prefix_count = 0
-    with stage_progress("Export real 2s candidates and tail boundaries", total=len(rows)) as tick:
+    with stage_progress(
+        "Export real 2s candidates and tail boundaries", total=len(rows), every=50
+    ) as tick:
         for n, row in enumerate(rows, 1):
             uid, group = row["id"], row["source_group"]
-            if uid in seen or group not in RATIOS or row["language"] != "ar":
+            if uid in seen or group not in groups or row["language"] != "ar":
                 raise ValueError("duplicate ID, unknown source or non-Arabic input")
             seen.add(uid)
             duration = row["duration_seconds"]
@@ -141,7 +145,7 @@ def build_delivery(
         "prefix_count": prefix_count,
         "schema_validation": validation,
         "all": summarize(scores),
-        "by_source": {g: summarize([s for s in scores if s["group"] == g]) for g in RATIOS},
+        "by_source": {g: summarize([s for s in scores if s["group"] == g]) for g in groups},
     }
     return files, report
 
