@@ -1,5 +1,57 @@
 # 工作交接记录
 
+## 2026-12-29 埃及阿语两份录音表联合建库与流式评测
+
+分支 `codex/g2p-coverage-scan`。在 H200 容器中运行，`--gpu` 是物理卡号。
+
+```bash
+(
+  set -e
+  cd /host_home/star/q00933266/qwen3-asr-hotword
+  test "$(pwd -P)" = /host_home/star/q00933266/qwen3-asr-hotword
+  git pull --ff-only origin codex/g2p-coverage-scan
+  conda activate qwen3-asr-hotword
+  python -u -B scripts/evaluate_egy_excel.py --gpu 4
+)
+```
+
+入口按 `configs/egy_excel_retrieval.workzone.json` 先核对 104 的 NFS4 来源、设备和读写。
+优先使用 `/data_104/q00933266/qwen3-asr-hotword/outputs`，容器仅暴露项目绑定时核对其
+对应的远端子目录。核验失败即停止。旧 r15-5100 计划和纯埃及 ×3 第 29 轮 Head 从
+已核实的存储读取。新运行目录为其中的 `egy_ep29_excel_v1`。中断后重复同一命令，
+可换卡，复用已完成的发音和本轮检索缓存。输入或代码变化时加
+`--run-name egy_ep29_excel_v2` 使用空目录。新词库需要重新检索所有前缀。
+
+从 `/data_91/z00841352/27A/data/ar_EGY/` 读取两份 XLSX 和同名 WAV/TXT 目录。
+合并 homophones 两表的目标词、keywords 的关键词和多词表达。按原阿语词面规则去重，
+保留各来源和编号，同音异形词各有独立 ID。多词表达整项入库。所有音频都使用同一个
+索引和原有的 CALIMA 埃及孤立词发音流程，含现代标准语分表。每 2 秒及句尾用累计音频
+生成同一步生效的 Top5 和 Top7。所有有效配对均参与检索，Excel 例句和 TXT 只用于计分。
+
+- `report.json` 的 `assigned.by_source` 和 `assigned.by_sheet` 统计指定词。
+  按录音编号或整句唯一对应 Excel 行。整句匹配先去标点、标音和冗余空白，再尝试有限的
+  阿文拼写归一化。编号和句子冲突、同句多行且无法消歧、无法定位的记录列入
+  `unassigned.json`。这些录音仍参与全文计分及下游交付。看覆盖率时核对
+  `coverage.*.assigned_samples` 和 `samples`，另看 `assigned_inactive`。
+- `by_source` 沿用上次 TXT 全文表内目标，最长非重叠，同一音频同词计一次。
+  两种口径均保留短于四音素或发音失败的已匹配目标。末次整段见 `last_context`，
+  流式任一步曾命中见 `ever_delivered`。逐条结果见 `details.json`。
+- `table.json` 为联合词表和发音，`inactive.json` 列出无法启用的词与原因。
+  将 `delivery.zip` 交给下游，包内沿用 stream_contexts、audio_manifest、durations 三份
+  JSON。只回传小文件 `report.json`。若显示 `needs_review`，再核对 `input_audit.json`。
+
+在上述容器项目目录可执行以下只读核验，R 使用运行结束时打印的实际目录。
+
+```bash
+R=/data_104/q00933266/qwen3-asr-hotword/outputs/egy_ep29_excel_v1
+jq '{status,best_epoch,table_entries,active_entries,coverage,assigned,by_source,schema_validation}' "$R/report.json"
+python -B -m zipfile -t "$R/delivery.zip"
+python -B tests/fixtures/stream_interface_v1_validator.py.txt --ctx "$R/delivery/stream_contexts.json" --durations "$R/delivery/durations.json"
+```
+
+本地核对了同音词附件的 200 行、175 个唯一词面和 400 条例句。关键词工作簿按提供的
+表头样例测试，使用模拟检索结果通过原下游校验。完整关键词表、实际录音和召回结果以工区为准。
+
 ## 2026-12-26 埃及阿语同音词与关键词两套外部测试
 
 分支 `codex/g2p-coverage-scan`。在 H200 容器内执行，`--gpu` 选择物理卡号。

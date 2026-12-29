@@ -1,0 +1,15 @@
+{
+  "project": "/host_home/star/q00933266/qwen3-asr-hotword",
+  "outputs_root": "/data_104/q00933266/qwen3-asr-hotword/outputs",
+  "nfs_export": "10.44.168.104:/data_27T",
+  "run_name": "egy_ep29_excel_v1",
+  "corpus_config": "configs/egy_corpus_retrieval.workzone.json",
+  "datasets": {
+    "homophones": "/data_91/z00841352/27A/data/ar_EGY/homophones",
+    "keywords": "/data_91/z00841352/27A/data/ar_EGY/keywords"
+  },
+  "workbooks": {
+    "homophones": "/data_91/z00841352/27A/data/ar_EGY/homophones.xlsx",
+    "keywords": "/data_91/z00841352/27A/data/ar_EGY/keywords.xlsx"
+  }
+}
