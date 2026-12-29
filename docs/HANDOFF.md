@@ -1,5 +1,56 @@
 # 工作交接记录
 
+## 2026-12-29 starpc 统一容器 qwen-asr-main
+
+在 **starpc 宿主机的 root Bash** 执行。分支 `codex/g2p-coverage-scan`。此入口只处理新主容器，
+不会暂停、重启、删除或覆盖旧容器、旧镜像。切换前继续保留旧容器，其他项目部分旧入口仍引用
+`b3c03c2df45c`。不会接管正在运行的服务、任务或已占用的端口。
+
+```bash
+(
+  set -e
+  P=/home/star/q00933266/qwen3-asr-hotword
+  cd "$P"
+  test "$(pwd -P)" = "$P"
+  test "$(sudo -u star -H git branch --show-current)" = codex/g2p-coverage-scan
+  sudo -u star -H git pull --ff-only origin codex/g2p-coverage-scan
+  sudo -u star -H git rev-parse HEAD
+  sudo -u star -H git diff --exit-code HEAD -- configs/qwen_asr_main.workzone.json scripts/qwen_asr_main{,_check}.py
+  python3 -IBu scripts/qwen_asr_main.py create
+)
+```
+
+- `configs/qwen_asr_main.workzone.json` 记录八个读写根目录、三个 104 项目映射、现有共享模型的只读例外。
+  宿主机和 NFS 原有权限不变。现场旧挂载超出清单或来源冲突时保留现场，先核对打印的路径。
+  仅需预览时把 `create` 换为 `plan`，该操作只核对已存在的路径。
+- 先核实宿主机可写的 `10.44.168.104:/data_27T` 和迁移记录。项目根为
+  `/data_104/q00933266/`，保留 `qwen3-asr-hotword/outputs`、`multi-speaker-asr/outputs`
+  及 `multi-speaker-asr/returns`。已有同源挂载随 /home 继承，其余在新容器中显式挂入。
+  只允许在已核实的 104 项目内初始化缺少的新 returns，宿主机旧 returns 保持不动。
+  新容器每次启动都检查挂载。启动失败时检查 `docker logs --tail 20 qwen-asr-main`。
+- 以 b3c 的环境为准，6cf 如在运行会另比对 Python 包清单，差异不自动合并。优先复用 b3c 的本机镜像。
+  如发现环境变动，会在本机不暂停源容器地生成一次快照，含容器可写层中的本地文件，勿外传。
+  建议此时勿在 b3c 安装或更新软件。新容器保留源网络模式，不自动发布端口。
+- 首次验收会比对源环境 Python 和包版本、宿主与容器 GPU UUID、PyTorch 可见卡数、64 GiB 共享内存。
+  只有确认三处映射分别为同一可写 NFS4 目录后，才在各自项目目录执行临时读写并自动移除探针。
+  全部通过才开启 `unless-stopped`。未通过时不要用新容器跑任务。
+- 中断后可重复执行 `create`，对同配置已有主容器继续启动或复验，遇到其他同名容器会停止。
+  不要在执行过程中并行启动第二次。验收成功后可单独复查并进入新容器。
+
+```bash
+(
+  set -e
+  P=/home/star/q00933266/qwen3-asr-hotword
+  cd "$P"
+  test "$(pwd -P)" = "$P"
+  python3 -IBu scripts/qwen_asr_main.py verify
+  docker exec -it -w /host_home/star/q00933266/qwen3-asr-hotword qwen-asr-main /bin/bash
+)
+```
+
+验收无需打包，只回传终端的环境差异提示、104 读写结果、GPU 和最终状态，失败时贴最后一段错误。
+下节 Excel 测试仍需在新容器内单独运行。
+
 ## 2026-12-29 埃及阿语两份录音表联合建库与流式评测
 
 分支 `codex/g2p-coverage-scan`。在 H200 容器中运行，`--gpu` 是物理卡号。

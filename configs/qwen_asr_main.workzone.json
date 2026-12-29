@@ -1,0 +1,40 @@
+{
+  "host": "starpc",
+  "name": "qwen-asr-main",
+  "source": "b3c03c2df45c",
+  "previous": ["6cf9599893f6", "07fa579cc1c9", "ed9bcee82219", "3f52b54daf8f", "22883ae61068"],
+  "repo": "/home/star/q00933266/qwen3-asr-hotword",
+  "workdir": "/host_home/star/q00933266/qwen3-asr-hotword",
+  "nfs_root": "/data_104",
+  "nfs_export": "10.44.168.104:/data_27T",
+  "roots": {
+    "/host_home": "/home",
+    "/home_91": "/home_91",
+    "/data": "/data",
+    "/data_91": "/data_91",
+    "/data_103": "/data_103",
+    "/data_104": "/data_104",
+    "/glusterfs_103": "/glusterfs_103",
+    "/glusterfs_104": "/glusterfs_104"
+  },
+  "project_aliases": {
+    "/host_home/star/q00933266/qwen3-asr-hotword/outputs": "/data_104/q00933266/qwen3-asr-hotword/outputs",
+    "/host_home/star/q00933266/multi-speaker-asr/outputs": "/data_104/q00933266/multi-speaker-asr/outputs",
+    "/host_home/star/q00933266/multi-speaker-asr/returns": "/data_104/q00933266/multi-speaker-asr/returns"
+  },
+  "protect_if_present": [
+    "/data_104/c00809914/audio/TS-ASR",
+    "/data_104/c00809914/models",
+    "/data_103/h00911716/train_qwen_models",
+    "/data_103/models",
+    "/data/models",
+    "/glusterfs_103/models",
+    "/glusterfs_104/models",
+    "/glusterfs_103/c00809914/wenet_qwen"
+  ],
+  "conda": "/root/miniconda3",
+  "environment": "qwen3-asr-hotword",
+  "required_envs": ["qwen3-asr-hotword", "aligner"],
+  "gpu_count": 8,
+  "shm_gib": 64
+}
