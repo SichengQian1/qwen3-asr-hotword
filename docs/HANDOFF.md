@@ -1,5 +1,67 @@
 # 工作交接记录
 
+## 2026-12-30 埃及阿语 Excel 流式候选精筛交付
+
+在 starpc 宿主机 root Bash 执行。分支 `codex/g2p-coverage-scan`。只使用 CPU，
+沿用上次 r15-5100、英阿 ×3 第 29 轮和两份 Excel 联合词表的结果。无需加载模型、
+读取原始 WAV 或重新跑检索。
+
+```bash
+(
+  set -e
+  P=/home/star/q00933266/qwen3-asr-hotword
+  cd "$P"
+  test "$(pwd -P)" = "$P"
+  test "$(sudo -u star -H git branch --show-current)" = codex/g2p-coverage-scan
+  sudo -u star -H git pull --ff-only origin codex/g2p-coverage-scan
+  sudo -u star -H git rev-parse HEAD
+  docker exec -w /host_home/star/q00933266/qwen3-asr-hotword qwen-asr-main \
+    /root/miniconda3/envs/qwen3-asr-hotword/bin/python -u -B scripts/export_egy_precision.py
+)
+```
+
+先检查 104 NFS4 来源和读写。原目录
+`/data_104/q00933266/qwen3-asr-hotword/outputs/egy_ep29_excel_v1`
+下需要 `report.json`、`contract.json`、`inputs.json`、`table.json` 和 `delivery.zip`。
+若上次指定过新目录，加 `--source-run egy_ep29_excel_v2` 等实际目录名。核对源文件摘要、
+音频 ID、时长、逐步 Top5/7 前缀和旧 Top5 指标。新输出写在同级
+`egy_ep29_excel_precision_v1`，旧结果保留。中断后原命令重跑 CPU 筛选，已有交付必须一致。
+新输入或策略变动用 `--run-name egy_ep29_excel_precision_v2` 等新目录名。
+
+**下游只收新目录的 `delivery.zip`，只启用 `RAG_top5_stream`。** 键名兼容原接口。
+沿用原音频清单、时长、每 2 秒及尾段的 same-step 边界。每步只筛原 Top5，含 0.85，
+最多 3 个，无合格候选时保留空列表，绝不补入第 6、7 名。每步应替换上一步的提示词，
+不累加整句候选，不把末步提示提前使用。
+
+- Excel 两张同音词表的 A/B 直接配对、全词表完整 IPA 序列相同的不同拼写都互斥。
+  同一步优先高分，冲突词同分时都不选。录音内已经发出的拼写会屏蔽后续冲突词，
+  即使后来另一种拼写得分更高。新录音重置。筛选不读取该句指定词、TXT 或未来的候选。
+- 报告 `variants` 中 `baseline`、`score_080`、`score_085` 分别是原 Top5、单独卡 0.80、
+  单独卡 0.85 的对照。只有 `precision` 用于交付。按 `by_source` 看两套测试集，
+  按 `by_sheet` 看已对应 Excel 行的细分结果。`last_context` 取末步，`ever_delivered`
+  取各步词面并集，后者可能超过 3 个词。`in_ref_rate` 是候选中按原分词规则出现在 TXT
+  的比例，`assigned_recall` 是 Excel 指定词召回，`target_recall` 是原 TXT 全文目标召回。
+  同时看 `empty_samples` 和 `twin_only_samples`，避免因少给候选而忽略漏召和错选。
+  这轮未运行下游 ASR，端到端效果要用相同解码配置复测。
+
+核验命令在宿主机 root Bash 执行。核对 `conflict_utterances` 为 0、`max_candidates_per_step`
+不超过 3 且供方校验器显示 `VALID modes=1`。只回传新目录的 `report.json`。
+若沿用 `needs_review` 状态，核对原运行的 `input_audit.json` 和配对覆盖。
+
+```bash
+(
+  set -e
+  P=/home/star/q00933266/qwen3-asr-hotword
+  cd "$P"
+  test "$(pwd -P)" = "$P"
+  R=/data_104/q00933266/qwen3-asr-hotword/outputs/egy_ep29_excel_precision_v1
+  python3 -IB tests/fixtures/stream_interface_v1_validator.py.txt \
+    --ctx "$R/delivery/stream_contexts.json" --durations "$R/delivery/durations.json"
+  jq '{status,sample_count,audit,delivery_zip_sha256,results:.variants.precision.by_source}' "$R/report.json"
+  sha256sum "$R/delivery.zip"
+)
+```
+
 ## 2026-12-29 starpc 统一容器 qwen-asr-main
 
 在 **starpc 宿主机的 root Bash** 执行。分支 `codex/g2p-coverage-scan`。此入口只处理新主容器，
